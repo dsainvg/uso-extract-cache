@@ -116,8 +116,9 @@ def main(args):
     completed = 0
     last_uploaded = 0
     start = time.monotonic()
-    next_upload = start + args.checkpoint_seconds
+    next_upload = start
     finished = True
+    size = args.batch_size
     for file, index in tasks[args.worker::args.workers]:
         dest = out / f"{file.stem}.{index:05d}.parquet"
         rows = [row for row in pq.ParquetFile(file).read_row_group(index, columns=COLUMNS).to_pylist()
@@ -136,21 +137,26 @@ def main(args):
             finished = False
             break
         records = []
-        size = args.batch_size
         offset = 0
         while offset < len(rows):
             batch = rows[offset:offset + size]
             try:
                 records.extend(label(teacher, student, batch, args.context))
-            except torch.OutOfMemoryError:
-                if size == 1:
+            except RuntimeError as error:
+                # PyTorch can surface memory pressure as an NVML assertion on a MIG slice.
+                message = str(error)
+                allocator_assert = (
+                    "NVML_SUCCESS == r INTERNAL ASSERT FAILED" in message
+                    and "CUDACachingAllocator.cpp" in message
+                )
+                if size == 1 or not (isinstance(error, torch.OutOfMemoryError) or allocator_assert):
                     raise
                 size = max(1, size // 2)
             else:
                 offset += len(batch)
                 continue
             torch.cuda.empty_cache()
-            print(f"CUDA OOM, retrying at batch {size}", flush=True)
+            print(f"CUDA allocator error, retrying at batch {size}", flush=True)
         tmp = dest.with_suffix(".part")
         pq.write_table(pa.Table.from_pylist(records, schema=SCHEMA), tmp, compression="zstd")
         tmp.replace(dest)

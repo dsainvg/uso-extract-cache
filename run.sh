@@ -70,5 +70,13 @@ if [[ "$#" -eq 0 ]]; then
     options+=(--upload-repo "$output_repo" --checkpoint-seconds "${USO_CHECKPOINT_SECONDS:-3600}"
               --deadline "$((USO_STARTED_AT + ${USO_SESSION_SECONDS:-13800}))")
 fi
-"$python" "$code/scripts/prepare_extract_cache.py" "$work" \
-    --protocol "$protocol" --batch-size "${USO_BATCH_SIZE:-64}" "${options[@]}" "$@"
+if "$python" "$code/scripts/prepare_extract_cache.py" "$work" \
+    --protocol "$protocol" --batch-size "${USO_BATCH_SIZE:-64}" "${options[@]}" "$@"; then
+    exit 0
+else
+    status=$?
+    if [[ "$#" -eq 0 && -f "$work/extract/manifest.json" ]]; then
+        "$python" "$code/scripts/upload_extract_cache.py" "$work" --repo "$output_repo" || true
+    fi
+    exit "$status"
+fi
