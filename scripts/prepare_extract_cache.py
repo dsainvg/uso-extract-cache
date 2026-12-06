@@ -15,6 +15,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 from benchmark_extract_cache import candidate_hash
 from prepare_answerability_field_loss import REVISION, release
 from train_lfm_teacher_distillation import COLUMNS, END_LIMIT, TYPES, Teachers, encode_input
+from upload_extract_cache import upload
 from uso.compact import BASE, REVISION as BASE_REVISION
 
 
@@ -113,7 +114,10 @@ def main(args):
         tmp.replace(manifest)
 
     completed = 0
+    last_uploaded = 0
     start = time.monotonic()
+    next_upload = start + args.checkpoint_seconds
+    finished = True
     for file, index in tasks[args.worker::args.workers]:
         dest = out / f"{file.stem}.{index:05d}.parquet"
         rows = [row for row in pq.ParquetFile(file).read_row_group(index, columns=COLUMNS).to_pylist()
@@ -128,6 +132,9 @@ def main(args):
             if args.smoke:
                 break
             continue
+        if args.deadline and time.time() >= args.deadline:
+            finished = False
+            break
         records = []
         size = args.batch_size
         offset = 0
@@ -150,9 +157,20 @@ def main(args):
         completed += len(rows)
         print(json.dumps({"shard": dest.name, "rows": len(rows), "written": completed,
                           "elapsed_seconds": time.monotonic() - start}), flush=True)
+        if args.upload_repo and time.monotonic() >= next_upload:
+            try:
+                upload(args.work, args.upload_repo, partial=True)
+            except Exception as error:
+                print(f"Checkpoint upload failed, will retry: {type(error).__name__}", flush=True)
+                next_upload = time.monotonic() + 120
+            else:
+                last_uploaded = completed
+                next_upload = time.monotonic() + args.checkpoint_seconds
         if args.smoke:
             break
-    print(json.dumps({"worker": args.worker, "done": True, "written": completed}), flush=True)
+    if args.upload_repo and (finished or completed != last_uploaded):
+        upload(args.work, args.upload_repo, partial=not finished)
+    print(json.dumps({"worker": args.worker, "done": finished, "written": completed}), flush=True)
 
 
 if __name__ == "__main__":
@@ -165,7 +183,10 @@ if __name__ == "__main__":
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--worker", type=int, default=0)
     parser.add_argument("--protocol", required=True)
+    parser.add_argument("--upload-repo")
+    parser.add_argument("--checkpoint-seconds", type=int, default=3600)
+    parser.add_argument("--deadline", type=int)
     args = parser.parse_args()
-    if min(args.batch_size, args.context) < 1 or not 0 <= args.worker < args.workers:
+    if min(args.batch_size, args.context, args.checkpoint_seconds) < 1 or not 0 <= args.worker < args.workers:
         parser.error("Use positive sizes and a worker index from 0 to workers minus 1")
     main(args)

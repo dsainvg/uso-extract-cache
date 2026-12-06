@@ -4,14 +4,20 @@ Run on a Linux machine with an NVIDIA GPU, a CUDA-compatible driver, Python 3.11
 
 ```sh
 curl -fLO https://raw.githubusercontent.com/dsainvg/uso-extract-cache/main/run.sh
-bash run.sh
+read -rsp 'Hugging Face write token: ' HF_TOKEN; echo
+export HF_TOKEN
+USO_BATCH_SIZE=64 bash run.sh
 ```
 
-The launcher downloads its code when run on its own, installs a local Python environment, downloads the public input snapshot, and prepares the full Extract cache under `~/.work/uso-teacher-cache`. It uses one GPU. No credentials or connection to the earlier GPU hosts are required. Public downloads need access to GitHub, Hugging Face and the PyTorch/PyPI package indexes.
+The launcher downloads its code when run on its own, installs a local Python environment, downloads the public input snapshot, and prepares the Extract cache under `~/.work/uso-teacher-cache`. It uses one GPU. Public downloads need access to GitHub, Hugging Face and the PyTorch/PyPI package indexes. Uploads require an `HF_TOKEN` with write access to the output dataset. The default output dataset is `dsainvg/uso-teacher-cache`. Set `USO_OUTPUT_REPO` to use a dataset you control.
+
+The launcher uploads completed shards about once an hour to [the rolling checkpoint](https://huggingface.co/datasets/dsainvg/uso-teacher-cache/resolve/main/extract/checkpoint.zip). It stops taking new shards at **3 hours 50 minutes** after launch and uploads again, allowing time before a four-hour allocation expires. The next session restores the checkpoint and skips verified shards, even on a fresh machine. When all shards exist, the launcher uploads [the complete cache](https://huggingface.co/datasets/dsainvg/uso-teacher-cache/resolve/main/extract/extract-cache.zip). These links become available after the respective uploads. Use one active launcher per output dataset so checkpoints do not overwrite each other's progress.
 
 - `bash run.sh --inputs-only` fetches the source Parquet, verifies the split revision and unpacks the complete D1 cache.
 - `bash run.sh --smoke` fetches those inputs and writes a separate eight-row Extract check.
+- `bash run.sh --upload-only` retries an upload from the current work directory without running the teacher.
 - `USO_BATCH_SIZE=32 bash run.sh` changes the default batch size of 64. The worker also reduces the batch after an out-of-memory error.
+- Set `USO_SESSION_SECONDS` or `USO_CHECKPOINT_SECONDS` to change the session budget or checkpoint interval.
 - Set `USO_WORK_DIR` to choose the storage location. Set `USO_PYTHON` to use an existing environment with the documented dependencies, or `USO_TORCH_INDEX` to select a compatible wheel index.
 - Run the same command against the same work directory to resume. Complete Extract shards are checked by row ID and skipped. Partially written shards are rebuilt.
 
